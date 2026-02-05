@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { storageService } from '../services/storageService';
 import { formatFCFA } from '../utils/currency';
 import { FiEdit2, FiTrash2, FiCalendar, FiFilter, FiFile, FiChevronLeft, FiChevronRight } from 'react-icons/fi';
@@ -13,13 +13,9 @@ export const Journal = ({
   onShowPieces,
 }) => {
   const [filterType, setFilterType] = useState('all');
-  const [filterCategorie, setFilterCategorie] = useState('');
   const [filterPeriod, setFilterPeriod] = useState('mois'); // 'semaine', 'mois', 'annee', 'tous'
   const [viewDate, setViewDate] = useState(new Date());
 
-  const categories = storageService.getCategories();
-
-  // Filtrer par période
   const transactionsByPeriod = useMemo(() => {
     if (filterPeriod === 'tous') {
       return transactions;
@@ -57,7 +53,6 @@ export const Journal = ({
 
   const filteredTransactions = sortedTransactions.filter((t) => {
     if (filterType !== 'all' && t.type !== filterType) return false;
-    if (filterCategorie && t.categorie !== filterCategorie) return false;
     return true;
   });
 
@@ -87,9 +82,6 @@ export const Journal = ({
     }
   };
 
-  const getCategorie = (id) => {
-    return categories.find(c => c.id === id);
-  };
 
   const totalRecettes = filteredTransactions
     .filter(t => t.type === 'recette')
@@ -123,6 +115,15 @@ export const Journal = ({
       depenses: periodDepenses,
       solde: periodRecettes - periodDepenses
     };
+  };
+
+  const getReference = (t) => {
+    if (t.reference) return t.reference;
+    const prefix = t.type === 'recette' ? 'ASI-R' : 'ASI-D';
+    const idStr = (t.id || t._id || '').toString();
+    const fakeCle = idStr.length >= 5 ? idStr.substring(idStr.length - 5) : idStr;
+    const code = t.comptableCode || '000';
+    return `${prefix} ${fakeCle} ${code}`;
   };
 
   const periodStats = getPeriodStatistics();
@@ -266,21 +267,7 @@ export const Journal = ({
             </select>
           </div>
 
-          <div className="flex items-center gap-2">
-            <label className="font-medium text-sm">Catégorie:</label>
-            <select 
-              value={filterCategorie} 
-              onChange={(e) => setFilterCategorie(e.target.value)}
-              className="px-2 py-2 border border-gray-200 rounded-lg text-sm"
-            >
-              <option value="">Toutes</option>
-              {categories.map((cat) => (
-                <option key={cat.id} value={cat.id}>
-                  {cat.nom}
-                </option>
-              ))}
-            </select>
-          </div>
+
         </div>
       </div>
 
@@ -289,7 +276,7 @@ export const Journal = ({
           <thead className="bg-gray-50 border-b-2 border-gray-200">
             <tr>
               <th className="px-2 py-3 text-left font-bold text-xs text-gray-900 uppercase tracking-wide whitespace-nowrap w-20">DATE</th>
-              <th className="px-2 py-3 text-left font-bold text-xs text-gray-900 uppercase tracking-wide whitespace-nowrap w-36">ID</th>
+              <th className="px-2 py-3 text-left font-bold text-xs text-gray-900 uppercase tracking-wide whitespace-nowrap w-36">Référence</th>
               <th className="px-2 py-3 text-left font-bold text-xs text-gray-900 uppercase tracking-wide min-w-[200px]">LIBELLÉ</th>
               <th className="px-2 py-3 text-right font-bold text-xs text-gray-900 uppercase tracking-wide w-36">RECETTES</th>
               <th className="px-2 py-3 text-right font-bold text-xs text-gray-900 uppercase tracking-wide w-36">DÉPENSES</th>
@@ -299,30 +286,23 @@ export const Journal = ({
           </thead>
           <tbody>
             {filteredTransactions.length === 0 ? (
-              <tr>
+              <tr key="no-transactions">
                 <td colSpan={7} className="text-center py-8 text-gray-500">
                   Aucune transaction trouvée
                 </td>
               </tr>
             ) : (
               filteredTransactions.map((transaction, index) => {
-                const cat = getCategorie(transaction.categorie);
                 const solde = balances[index];
+                const transactionId = transaction.id || transaction._id;
                 return (
-                  <tr key={transaction.id} className="hover:bg-gray-50">
+                  <tr key={transactionId} className="hover:bg-gray-50">
                     <td className="px-2 py-3 font-medium text-gray-900">{formatDate(transaction.date)}</td>
                     <td className="px-2 py-3 font-mono text-xs text-gray-700">
-                      {transaction.reference || '-'}
+                      {getReference(transaction)}
                     </td>
                     <td className="px-2 py-3 font-medium">
                       <div className="flex items-center gap-2">
-                        {transaction.type === 'depense' && cat && (
-                          <span
-                            className="w-2 h-2 rounded-full flex-shrink-0"
-                            style={{ backgroundColor: cat.couleur }}
-                            title={cat.nom}
-                          />
-                        )}
                         <span className={transaction.type === 'recette' ? 'font-semibold text-green-500 capitalize' : ''}>
                           {transaction.libelle}
                         </span>
@@ -353,6 +333,13 @@ export const Journal = ({
                     </td>
                     <td className="px-2 py-3 text-center">
                       <button
+                        className="bg-transparent border-none cursor-pointer p-1 transition-transform hover:scale-110 inline-flex items-center justify-center mr-2"
+                        onClick={() => onShowPieces(transaction)}
+                        title="Pièces justificatives"
+                      >
+                        <FiFile className="text-lg text-blue-500" />
+                      </button>
+                      <button
                         className="bg-transparent border-none cursor-pointer p-1 transition-transform hover:scale-110 inline-flex items-center justify-center"
                         onClick={() => onEdit(transaction)}
                         title="Modifier"
@@ -361,9 +348,14 @@ export const Journal = ({
                       </button>
                       <button
                         className="bg-transparent border-none cursor-pointer p-1 transition-transform hover:scale-110 inline-flex items-center justify-center ml-2"
-                        onClick={() => {
+                        onClick={async () => {
                           if (window.confirm('Êtes-vous sûr de vouloir supprimer cette transaction ?')) {
-                            onDelete(transaction.id);
+                            try {
+                              await onDelete(transactionId);
+                            } catch (error) {
+                              console.error("Erreur lors de la suppression:", error);
+                              alert("Une erreur est survenue lors de la suppression.");
+                            }
                           }
                         }}
                         title="Supprimer"

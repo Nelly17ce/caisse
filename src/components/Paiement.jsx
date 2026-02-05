@@ -6,7 +6,7 @@ import { FiSearch, FiCreditCard, FiPlus, FiFilter, FiCalendar, FiChevronLeft, Fi
 import { startOfWeek, endOfWeek, startOfMonth, endOfMonth, startOfYear, endOfYear, isWithinInterval, setYear, setMonth, getYear, getMonth, format } from 'date-fns';
 import { fr } from 'date-fns/locale';
 
-export const Paiement = ({ userCode }) => {
+export const Paiement = ({ userCode, userName }) => {
   const [payments, setPayments] = useState([]);
   const [searchTerm, setSearchTerm] = useState('');
   const [isAdding, setIsAdding] = useState(false);
@@ -93,6 +93,7 @@ export const Paiement = ({ userCode }) => {
             }}
             onCancel={() => setIsAdding(false)}
             userCode={userCode}
+            userName={userName}
             fixedType="recette"
           />
         </div>
@@ -174,12 +175,12 @@ export const Paiement = ({ userCode }) => {
                 </tr>
               ) : (
                 filteredPayments.map((payment) => (
-                  <tr key={payment.id} className="hover:bg-gray-50">
+                  <tr key={payment.id || payment._id} className="hover:bg-gray-50">
                     <td className="px-4 py-3 text-gray-900 font-medium">
                       {new Date(payment.date).toLocaleDateString('fr-FR')}
                     </td>
                     <td className="px-4 py-3 font-mono text-xs text-gray-600">
-                      {payment.reference || '-'}
+                      {payment.reference || payment.id || payment._id || '-'}
                     </td>
                     <td className="px-4 py-3 text-gray-600 font-medium">
                       {payment.libelle}

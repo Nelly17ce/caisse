@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { storageService } from '../services/storageService';
 import { format } from 'date-fns';
 import { FiEdit2, FiTrash2 } from 'react-icons/fi';
@@ -13,8 +13,14 @@ export const TransactionList = ({
   const [filterType, setFilterType] = useState('all');
   const [filterCategorie, setFilterCategorie] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
+  const [categories, setCategories] = useState([]);
 
-  const categories = storageService.getCategories();
+  useEffect(() => {
+    const loadCats = async () => {
+      setCategories(await storageService.getCategories());
+    };
+    loadCats();
+  }, []);
 
   const filteredTransactions = transactions.filter((t) => {
     if (filterType !== 'all' && t.type !== filterType) return false;
@@ -33,6 +39,15 @@ export const TransactionList = ({
     } catch {
       return dateString;
     }
+  };
+
+  const getReference = (t) => {
+    if (t.reference) return t.reference;
+    const prefix = t.type === 'recette' ? 'ASI-R' : 'ASI-D';
+    const idStr = (t.id || t._id || '').toString();
+    const fakeCle = idStr.length >= 5 ? idStr.substring(idStr.length - 5) : idStr;
+    const code = t.comptableCode || '000';
+    return `${prefix} ${fakeCle} ${code}`;
   };
 
   return (
@@ -74,6 +89,7 @@ export const TransactionList = ({
           <thead className="bg-gray-50">
             <tr>
               <th className="px-3 py-3 text-left font-semibold text-xs text-gray-500 uppercase tracking-wide">Date</th>
+              <th className="px-3 py-3 text-left font-semibold text-xs text-gray-500 uppercase tracking-wide">Référence</th>
               <th className="px-3 py-3 text-left font-semibold text-xs text-gray-500 uppercase tracking-wide">Type</th>
               <th className="px-3 py-3 text-left font-semibold text-xs text-gray-500 uppercase tracking-wide">Libellé</th>
               <th className="px-3 py-3 text-left font-semibold text-xs text-gray-500 uppercase tracking-wide">Catégorie</th>
@@ -92,8 +108,11 @@ export const TransactionList = ({
               filteredTransactions.map((transaction) => {
                 const cat = getCategorie(transaction.categorie);
                 return (
-                  <tr key={transaction.id} className="hover:bg-gray-50">
+                  <tr key={transaction.id || transaction._id} className="hover:bg-gray-50">
                     <td className="px-3 py-4 border-b border-gray-200">{formatDate(transaction.date)}</td>
+                    <td className="px-3 py-4 border-b border-gray-200 font-mono text-xs text-gray-600">
+                      {getReference(transaction)}
+                    </td>
                     <td className="px-3 py-4 border-b border-gray-200">
                       <span className={`inline-flex items-center justify-center px-3.5 py-1.5 rounded-full text-xs font-bold uppercase tracking-wide min-w-[32px] shadow-sm ${
                         transaction.type === 'recette' 

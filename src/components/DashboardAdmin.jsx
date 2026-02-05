@@ -2,13 +2,14 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { storageService } from '../services/storageService';
 import { activityLogService } from '../services/activityLogService';
+import { logsAPI, usersAPI, transactionsAPI } from '../services/api';
 import { formatFCFA } from '../utils/currency';
 import { UserManager } from './UserManager';
-import { 
-  FiActivity, 
-  FiFilter, 
-  FiTrash2, 
-  FiDownload, 
+import {
+  FiActivity,
+  FiFilter,
+  FiTrash2,
+  FiDownload,
   FiRefreshCw,
   FiPlus,
   FiEdit2,
@@ -31,9 +32,12 @@ export const DashboardAdmin = () => {
   const [filterAction, setFilterAction] = useState('all');
   const [filterPeriod, setFilterPeriod] = useState('tous');
   const [searchTerm, setSearchTerm] = useState('');
-  const [activeTab, setActiveTab] = useState('dashboard'); // 'dashboard', 'logs' ou 'users'
-  const [logView, setLogView] = useState('recent'); // 'recent' or 'history'
-  const [transactionView, setTransactionView] = useState('recent'); // 'recent' or 'history'
+  const [dashboardFilterPeriod, setDashboardFilterPeriod] = useState('tous');
+  const [selectedMonth, setSelectedMonth] = useState(new Date().getMonth());
+  const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
+  const [activeTab, setActiveTab] = useState('dashboard');
+  const [logView, setLogView] = useState('history');
+  const [transactionView, setTransactionView] = useState('recent');
 
   const handleLogout = () => {
     sessionStorage.removeItem('adminAuthenticated');
@@ -47,15 +51,22 @@ export const DashboardAdmin = () => {
 
   useEffect(() => {
     applyFilters();
-  }, [filterAction, filterPeriod, searchTerm, allLogs, logView]);
+  }, [filterAction, filterPeriod, searchTerm, allLogs, logView, selectedMonth, selectedYear]);
 
-  const loadLogs = () => {
-    const logs = activityLogService.getAllLogs();
+  const loadLogs = async () => {
+    const logs = await logsAPI.getAll();
     setAllLogs(logs);
   };
 
-  const loadTransactions = () => {
-    setTransactions(storageService.getTransactions());
+  const loadTransactions = async () => {
+    try {
+      const apiTransactions = await transactionsAPI.getAll();
+      setTransactions(apiTransactions);
+    } catch (error) {
+      console.error('Erreur lors du chargement des transactions:', error);
+      // Fallback to storageService if API fails
+      setTransactions(await storageService.getTransactions());
+    }
   };
 
   const applyFilters = () => {
@@ -78,7 +89,6 @@ export const DashboardAdmin = () => {
 
     // Filtrer par période
     if (filterPeriod !== 'tous') {
-      const now = new Date();
       let startDate, endDate;
 
       switch (filterPeriod) {
@@ -87,12 +97,12 @@ export const DashboardAdmin = () => {
           endDate = endOfWeek(now, { weekStartsOn: 1 });
           break;
         case 'mois':
-          startDate = startOfMonth(now);
-          endDate = endOfMonth(now);
+          startDate = new Date(selectedYear, selectedMonth, 1);
+          endDate = new Date(selectedYear, selectedMonth + 1, 0, 23, 59, 59);
           break;
         case 'annee':
-          startDate = startOfYear(now);
-          endDate = endOfYear(now);
+          startDate = new Date(selectedYear, 0, 1);
+          endDate = new Date(selectedYear, 11, 31, 23, 59, 59);
           break;
         default:
           break;
@@ -101,10 +111,15 @@ export const DashboardAdmin = () => {
       if (startDate && endDate) {
         filtered = filtered.filter(log => {
           const logDate = new Date(log.timestamp);
-          return isWithinInterval(logDate, { start: startDate, end: endDate });
+          return logDate >= startDate && logDate <= endDate;
         });
       }
     }
+
+    // Exclure les actions utilisateur et admin
+    filtered = filtered.filter(log =>
+      !['USER_LOGIN', 'USER_CREATED', 'USER_MODIFIE', 'ADMIN_CONNECTE'].includes(log.action)
+    );
 
     // Filtrer par recherche
     if (searchTerm) {
@@ -128,7 +143,8 @@ export const DashboardAdmin = () => {
       TRANSACTION_DELETED: 'Transaction supprimée',
       PIECE_UPLOADED: 'Pièce justificative uploadée',
       PIECE_DELETED: 'Pièce justificative supprimée',
-      PIECE_MARKED_SANS: 'Dépense marquée sans pièce',
+      PIECE_MARKED_SANS: 'Transaction marquée sans pièce',
+      
     };
     return labels[action] || action;
   };
@@ -152,6 +168,12 @@ export const DashboardAdmin = () => {
     if (action.includes('CATEGORIE')) {
       return <FiTag className="text-indigo-500" />;
     }
+    if (action.includes('USER')) {
+      return <FiUsers className="text-cyan-500" />;
+    }
+    if (action.includes('ADMIN')) {
+      return <FiShield className="text-orange-500" />;
+    }
     return <FiActivity className="text-gray-500" />;
   };
 
@@ -161,6 +183,8 @@ export const DashboardAdmin = () => {
     if (action.includes('DELETED')) return 'bg-red-50 border-red-200';
     if (action.includes('PIECE_UPLOADED')) return 'bg-purple-50 border-purple-200';
     if (action.includes('PIECE_MARKED_SANS')) return 'bg-orange-50 border-orange-200';
+    if (action.includes('USER')) return 'bg-cyan-50 border-cyan-200';
+    if (action.includes('ADMIN')) return 'bg-orange-50 border-orange-200';
     return 'bg-gray-50 border-gray-200';
   };
 
@@ -235,39 +259,140 @@ export const DashboardAdmin = () => {
   }, [allLogs]);
 
   const dashboardStats = useMemo(() => {
-    const totalRecettes = transactions.filter(t => t.type === 'recette').reduce((acc, t) => acc + t.montant, 0);
-    const totalDepenses = transactions.filter(t => t.type === 'depense').reduce((acc, t) => acc + t.montant, 0);
+    let filteredTransactions = transactions;
+
+    // Appliquer le filtrage par période aux statistiques
+    if (dashboardFilterPeriod !== 'tous') {
+      let startDate, endDate;
+      switch (dashboardFilterPeriod) {
+        case 'mois':
+          startDate = new Date(selectedYear, selectedMonth, 1);
+          endDate = new Date(selectedYear, selectedMonth + 1, 0, 23, 59, 59);
+          break;
+        case 'annee':
+          startDate = new Date(selectedYear, 0, 1);
+          endDate = new Date(selectedYear, 11, 31, 23, 59, 59);
+          break;
+        default:
+          break;
+      }
+
+      if (startDate && endDate) {
+        filteredTransactions = transactions.filter(t => {
+          const txDate = new Date(t.date);
+          return txDate >= startDate && txDate <= endDate;
+        });
+      }
+    }
+
+    const totalRecettes = filteredTransactions.filter(t => t.type === 'recette').reduce((acc, t) => acc + t.montant, 0);
+    const totalDepenses = filteredTransactions.filter(t => t.type === 'depense').reduce((acc, t) => acc + t.montant, 0);
     return {
       recettes: totalRecettes,
       depenses: totalDepenses,
       solde: totalRecettes - totalDepenses,
-      count: transactions.length
+      count: filteredTransactions.length
     };
-  }, [transactions]);
+  }, [transactions, dashboardFilterPeriod, selectedMonth, selectedYear]);
 
   const displayedTransactions = useMemo(() => {
     const now = new Date();
-    const twentyFourHoursAgo = now.getTime() - (24 * 60 * 1000);
+    const twentyFourHoursAgoTime = now.getTime() - (24 * 60 * 1000);
+
+    // Debug: Log transaction data to understand the structure
+    console.log('Debug - First 3 transactions:', transactions.slice(0, 3).map(t => ({
+      id: t.id || t._id,
+      date: t.date,
+      createdAt: t.createdAt,
+      dateType: typeof t.date,
+      createdAtType: typeof t.createdAt
+    })));
 
     let filtered = transactions.filter(t => {
-      // On utilise l'ID qui commence par le timestamp pour avoir l'heure exacte de création
-      const timestamp = parseInt(t.id.substring(0, 13));
-      const isValidTimestamp = !isNaN(timestamp) && timestamp > 1577836800000; // Validation basique (> 2020)
-      const txTime = isValidTimestamp ? timestamp : new Date(t.date).getTime();
+      // Use createdAt for view filtering (when transaction was created), fallback to date
+      const createdAtToUse = t.createdAt || t.date;
+      // Use date field for period filtering (when transaction occurred)
+      const dateToUse = t.date;
 
-      return transactionView === 'recent' ? txTime >= twentyFourHoursAgo : txTime < twentyFourHoursAgo;
+      // Parse createdAt for view filtering
+      let createdDate;
+      if (typeof createdAtToUse === 'string') {
+        if (createdAtToUse.includes('-') && !createdAtToUse.includes('T')) {
+          createdDate = new Date(createdAtToUse + 'T00:00:00');
+        } else {
+          createdDate = new Date(createdAtToUse);
+        }
+      } else {
+        createdDate = new Date(createdAtToUse);
+      }
+
+      const createdTime = createdDate.getTime();
+
+      // Filtrage par vue (récent/historique) basé sur la date de création
+      const viewFilter = transactionView === 'recent' ? createdTime >= twentyFourHoursAgoTime : createdTime < twentyFourHoursAgoTime;
+
+      // Filtrage par période - seulement pour l'historique, basé sur la date de la transaction
+      let periodFilter = true;
+      if (transactionView === 'history' && dashboardFilterPeriod !== 'tous') {
+        let startDate, endDate;
+        switch (dashboardFilterPeriod) {
+          case 'mois':
+            startDate = new Date(selectedYear, selectedMonth, 1);
+            endDate = new Date(selectedYear, selectedMonth + 1, 0, 23, 59, 59);
+            break;
+          case 'annee':
+            startDate = new Date(selectedYear, 0, 1);
+            endDate = new Date(selectedYear, 11, 31, 23, 59, 59);
+            break;
+          default:
+            break;
+        }
+
+        if (startDate && endDate) {
+          // Parse date field for period filtering
+          let txDate;
+          if (typeof dateToUse === 'string') {
+            if (dateToUse.includes('-') && !dateToUse.includes('T')) {
+              txDate = new Date(dateToUse + 'T00:00:00');
+            } else {
+              txDate = new Date(dateToUse);
+            }
+          } else {
+            txDate = new Date(dateToUse);
+          }
+          const txTime = txDate.getTime();
+          periodFilter = txTime >= startDate.getTime() && txTime <= endDate.getTime();
+        }
+      }
+
+      return viewFilter && periodFilter;
     });
 
     return filtered.sort((a, b) => new Date(b.date) - new Date(a.date));
-  }, [transactions, transactionView]);
+  }, [transactions, transactionView, dashboardFilterPeriod, selectedMonth, selectedYear]);
 
   const getTransactionCreator = (transaction) => {
-    // Chercher dans les logs qui a créé cette transaction
-    const creationLog = allLogs.find(log => 
+    if (transaction.user) return transaction.user;
+
+    let creationLog = allLogs.find(log => 
       log.action === 'TRANSACTION_CREATED' && 
       log.details && 
       log.details.reference === transaction.reference
     );
+
+    if (!creationLog) {
+      const txId = transaction.id || transaction._id;
+      const timestamp = parseInt(txId);
+      if (!isNaN(timestamp) && timestamp > 1577836800000) {
+        creationLog = allLogs.find(log => {
+          if (log.action !== 'TRANSACTION_CREATED') return false;
+          const logTime = new Date(log.timestamp).getTime();
+          // On accepte une différence de 2 secondes max entre la création et le log
+          return Math.abs(logTime - timestamp) < 2000;
+        });
+      }
+    }
+
     return creationLog ? creationLog.user : 'Inconnu';
   };
 
@@ -373,6 +498,64 @@ export const DashboardAdmin = () => {
                   </div>
                 </div>
 
+                {/* Filtres du dashboard */}
+                <div className="bg-white p-6 rounded-lg shadow-sm border border-gray-200">
+                  <div className="flex items-center gap-2 mb-4">
+                    <FiFilter className="text-xl text-gray-600" />
+                    <h3 className="text-lg font-semibold text-gray-900">Filtres</h3>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 mb-2">Mois</label>
+                      <select
+                        value={selectedMonth}
+                        onChange={(e) => setSelectedMonth(parseInt(e.target.value))}
+                        className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      >
+                        <option value={0}>Janvier</option>
+                        <option value={1}>Février</option>
+                        <option value={2}>Mars</option>
+                        <option value={3}>Avril</option>
+                        <option value={4}>Mai</option>
+                        <option value={5}>Juin</option>
+                        <option value={6}>Juillet</option>
+                        <option value={7}>Août</option>
+                        <option value={8}>Septembre</option>
+                        <option value={9}>Octobre</option>
+                        <option value={10}>Novembre</option>
+                        <option value={11}>Décembre</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 mb-2">Année</label>
+                      <select
+                        value={selectedYear}
+                        onChange={(e) => setSelectedYear(parseInt(e.target.value))}
+                        className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      >
+                        {Array.from({ length: 5 }, (_, i) => new Date().getFullYear() - 2 + i).map(year => (
+                          <option key={year} value={year}>{year}</option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 mb-2">Période</label>
+                      <select
+                        value={dashboardFilterPeriod}
+                        onChange={(e) => setDashboardFilterPeriod(e.target.value)}
+                        className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      >
+                        <option value="tous">Toutes les périodes</option>
+                        <option value="mois">Mois sélectionné</option>
+                        <option value="annee">Année sélectionnée</option>
+                      </select>
+                    </div>
+                  </div>
+                </div>
+
                 <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
                   <div className="p-6 border-b border-gray-200">
                     <h3 className="text-lg font-bold text-gray-900">Journal des opérations</h3>
@@ -410,12 +593,12 @@ export const DashboardAdmin = () => {
                           </tr>
                         ) : (
                           displayedTransactions.map((t) => (
-                            <tr key={t.id} className="hover:bg-gray-50">
+                            <tr key={t.id || t._id} className="hover:bg-gray-50">
                               <td className="px-6 py-4 text-gray-900">
                                 {new Date(t.date).toLocaleDateString('fr-FR')}
                               </td>
                               <td className="px-6 py-4 font-mono text-xs text-gray-500">
-                                {t.reference || '-'}
+                                {t.reference || t.id || t._id || '-'}
                               </td>
                               <td className="px-6 py-4">
                                 <span className={`px-2 py-1 rounded-full text-xs font-semibold ${t.type === 'recette' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>
@@ -445,7 +628,40 @@ export const DashboardAdmin = () => {
             )}
 
             {activeTab === 'users' && (
-              <UserManager />
+              <div className="space-y-6">
+                <div className="bg-red-50 border border-red-200 rounded-lg p-6">
+                  <div className="flex items-center gap-3 mb-4">
+                    <FiTrash2 className="text-red-600 text-2xl" />
+                    <h3 className="text-lg font-semibold text-red-900">Zone de danger</h3>
+                  </div>
+                  <p className="text-red-700 mb-4">
+                    Cette action supprimera définitivement toutes les données de la base de données :
+                    comptes utilisateurs, transactions, pièces justificatives, catégories et journal d'activité.
+                    Cette action est irréversible.
+                  </p>
+                  <button
+                    onClick={async () => {
+                      if (window.confirm('ATTENTION : Cette action va supprimer TOUTES les données de la base de données. Êtes-vous absolument sûr ? Cette action est IRRÉVERSIBLE.')) {
+                        if (window.confirm('DERNIÈRE CONFIRMATION : Toutes les données seront perdues définitivement. Confirmer ?')) {
+                          try {
+                            await usersAPI.emptyDatabase();
+                            alert('Base de données vidée avec succès. Toutes les données ont été supprimées.');
+                            // Recharger les données
+                            loadLogs();
+                            loadTransactions();
+                          } catch (error) {
+                            alert('Erreur lors de la suppression : ' + error.message);
+                          }
+                        }
+                      }
+                    }}
+                    className="bg-red-600 hover:bg-red-700 text-white px-6 py-3 rounded-lg font-semibold transition-colors"
+                  >
+                    Vider toute la base de données
+                  </button>
+                </div>
+                <UserManager />
+              </div>
             )}
 
             {activeTab === 'logs' && (
@@ -465,11 +681,7 @@ export const DashboardAdmin = () => {
                   </button>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-5 gap-4">
-        <div className="bg-white p-4 rounded-lg shadow-sm border border-gray-200">
-          <div className="text-xs text-gray-500 font-medium mb-1">Total actions</div>
-          <div className="text-2xl font-bold text-gray-900">{statistics.total}</div>
-        </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div className="bg-white p-4 rounded-lg shadow-sm border border-gray-200">
           <div className="text-xs text-gray-500 font-medium mb-1">Transactions</div>
           <div className="text-2xl font-bold text-blue-600">{statistics.transactions}</div>
@@ -478,15 +690,6 @@ export const DashboardAdmin = () => {
           <div className="text-xs text-gray-500 font-medium mb-1">Pièces justificatives</div>
           <div className="text-2xl font-bold text-purple-600">{statistics.pieces}</div>
         </div>
-        <div className="bg-white p-4 rounded-lg shadow-sm border border-gray-200">
-          <div className="text-xs text-gray-500 font-medium mb-1">Catégories</div>
-          <div className="text-2xl font-bold text-indigo-600">{statistics.categories}</div>
-        </div>
-        <div className="bg-white p-4 rounded-lg shadow-sm border border-gray-200">
-          <div className="text-xs text-gray-500 font-medium mb-1">Aujourd'hui</div>
-          <div className="text-2xl font-bold text-green-600">{statistics.today}</div>
-        </div>
-        
       </div>
 
       <div className="bg-white p-6 rounded-lg shadow-sm border border-gray-200">
@@ -495,7 +698,7 @@ export const DashboardAdmin = () => {
           <h3 className="text-lg font-semibold text-gray-900">Filtres</h3>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-2">Type d'action</label>
             <select
@@ -504,12 +707,47 @@ export const DashboardAdmin = () => {
               className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
             >
               <option value="all">Toutes les actions</option>
-              <option value="TRANSACTION_CREATED">Transactions créées</option>
-              <option value="TRANSACTION_UPDATED">Transactions modifiées</option>
-              <option value="TRANSACTION_DELETED">Transactions supprimées</option>
-              <option value="PIECE_UPLOADED">Pièces uploadées</option>
-              <option value="PIECE_DELETED">Pièces supprimées</option>
-              <option value="PIECE_MARKED_SANS">Marquées sans pièce</option>
+              <option value="TRANSACTION_CREATED">Transaction créée</option>
+              <option value="TRANSACTION_UPDATED">Transaction modifiée</option>
+              <option value="TRANSACTION_DELETED">Transaction supprimée</option>
+              <option value="PIECE_UPLOADED">Pièce justificative uploadée</option>
+              <option value="PIECE_DELETED">Pièce justificative supprimée</option>
+              <option value="PIECE_MARKED_SANS">Transaction marquée sans pièce</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-2">Mois</label>
+            <select
+              value={selectedMonth}
+              onChange={(e) => setSelectedMonth(parseInt(e.target.value))}
+              className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+            >
+              <option value={0}>Janvier</option>
+              <option value={1}>Février</option>
+              <option value={2}>Mars</option>
+              <option value={3}>Avril</option>
+              <option value={4}>Mai</option>
+              <option value={5}>Juin</option>
+              <option value={6}>Juillet</option>
+              <option value={7}>Août</option>
+              <option value={8}>Septembre</option>
+              <option value={9}>Octobre</option>
+              <option value={10}>Novembre</option>
+              <option value={11}>Décembre</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-2">Année</label>
+            <select
+              value={selectedYear}
+              onChange={(e) => setSelectedYear(parseInt(e.target.value))}
+              className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+            >
+              {Array.from({ length: 5 }, (_, i) => new Date().getFullYear() - 2 + i).map(year => (
+                <option key={year} value={year}>{year}</option>
+              ))}
             </select>
           </div>
 
@@ -522,20 +760,9 @@ export const DashboardAdmin = () => {
             >
               <option value="tous">Toutes les périodes</option>
               <option value="semaine">Cette semaine</option>
-              <option value="mois">Ce mois</option>
-              <option value="annee">Cette année</option>
+              <option value="mois">Mois sélectionné</option>
+              <option value="annee">Année sélectionnée</option>
             </select>
-          </div>
-
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-2">Recherche</label>
-            <input
-              type="text"
-              placeholder="Rechercher dans les logs..."
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-            />
           </div>
         </div>
       </div>
@@ -555,7 +782,7 @@ export const DashboardAdmin = () => {
           ) : (
             displayedLogs.map((log) => (
               <div
-                key={log.id}
+                key={log._id}
                 className={`p-4 border-l-4 ${getActionColor(log.action)} hover:bg-opacity-80 transition-colors`}
               >
                 <div className="flex items-start justify-between gap-4">

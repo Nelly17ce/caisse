@@ -7,6 +7,15 @@ export const Dashboard = ({
   statistiques,
   recentTransactions,
 }) => {
+  const getReference = (t) => {
+    if (t.reference) return t.reference;
+    const prefix = t.type === 'recette' ? 'ASI-R' : 'ASI-D';
+    const idStr = (t.id || t._id || '').toString();
+    const fakeCle = idStr.length >= 5 ? idStr.substring(idStr.length - 5) : idStr;
+    const code = t.comptableCode || '000';
+    return `${prefix} ${fakeCle} ${code}`;
+  };
+
   return (
     <div className="  space-y-6 ">
       <h2 className="text-xl font-bold text-gray-900 mb-4">Tableau de bord</h2>
@@ -88,7 +97,7 @@ export const Dashboard = ({
               <thead className="bg-gray-50 border-b-2 border-gray-200">
                 <tr>
                   <th className="px-2 py-3 text-left font-bold text-xs text-gray-900 uppercase tracking-wide whitespace-nowrap w-20">DATE</th>
-                  <th className="px-2 py-3 text-left font-bold text-xs text-gray-900 uppercase tracking-wide whitespace-nowrap w-36">ID</th>
+                  <th className="px-2 py-3 text-left font-bold text-xs text-gray-900 uppercase tracking-wide whitespace-nowrap w-36">RÉFÉRENCE</th>
                   <th className="px-2 py-3 text-left font-bold text-xs text-gray-900 uppercase tracking-wide min-w-[200px]">LIBELLÉ</th>
                   <th className="px-2 py-3 text-right font-bold text-xs text-gray-900 uppercase tracking-wide w-36">RECETTES</th>
                   <th className="px-2 py-3 text-right font-bold text-xs text-gray-900 uppercase tracking-wide w-36">DÉPENSES</th>
@@ -96,12 +105,12 @@ export const Dashboard = ({
               </thead>
               <tbody>
                 {recentTransactions.map((transaction) => (
-                  <tr key={transaction.id} className="hover:bg-gray-50">
+                  <tr key={transaction.id || transaction._id} className="hover:bg-gray-50">
                     <td className="px-2 py-3 font-medium text-gray-900">
                       {new Date(transaction.date).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: '2-digit' })}
                     </td>
                     <td className="px-2 py-3 font-mono text-xs text-gray-700">
-                      {transaction.reference || '-'}
+                      {getReference(transaction)}
                     </td>
                     <td className="px-2 py-3 font-medium">
                       <span className={transaction.type === 'recette' ? 'font-semibold text-green-500 capitalize' : 'capitalize'}>

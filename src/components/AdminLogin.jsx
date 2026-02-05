@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { authAPI } from '../services/api';
 import { FiLock } from 'react-icons/fi';
 
 export const AdminLogin = () => {
@@ -7,16 +8,15 @@ export const AdminLogin = () => {
   const [error, setError] = useState('');
   const navigate = useNavigate();
 
-  const ADMIN_PASSWORD = 'admin123';
-
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    if (password === ADMIN_PASSWORD) {
+    try {
+      await authAPI.adminLogin(password);
       setError('');
-      sessionStorage.setItem('adminAuthenticated', 'true');
+      // sessionStorage est maintenant géré par authAPI.adminLogin
       navigate('/admin');
-    } else {
-      setError('Mot de passe incorrect');
+    } catch (err) {
+      setError(err.message || 'Mot de passe incorrect');
       setPassword('');
     }
   };

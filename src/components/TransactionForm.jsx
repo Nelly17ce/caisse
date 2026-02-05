@@ -1,8 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { storageService } from '../services/storageService';
 
 const generateRandomKey = () => {
-  return Math.random().toString(36).substring(2, 8).toUpperCase();
+  return Math.random().toString(36).substring(2, 7).toLowerCase();
 };
 
 export const TransactionForm = ({
@@ -11,6 +11,7 @@ export const TransactionForm = ({
   onCancel,
   userCode,
   fixedType,
+  userName,
 }) => {
   const [type, setType] = useState(fixedType || 'recette');
   const [libelle, setLibelle] = useState('');
@@ -18,25 +19,31 @@ export const TransactionForm = ({
   const [date, setDate] = useState(new Date().toISOString().split('T')[0]);
   const [categorie, setCategorie] = useState('');
   const [description, setDescription] = useState('');
-  const [categories, setCategories] = useState([]);
   const [nomEntreprise, setNomEntreprise] = useState('');
-  const [cle, setCle] = useState('');
+  const [cle, setCle] = useState(() => transaction?.cle || generateRandomKey());
+  const [categories, setCategories] = useState([]);
+  const isFirstRender = useRef(true);
 
   useEffect(() => {
-    const cats = storageService.getCategories();
-    const depenseCategories = cats.filter(c => c.type === 'depense');
-    setCategories(depenseCategories);
+    const loadCats = async () => {
+      const cats = await storageService.getCategories();
+      setCategories(cats.filter(c => c.type === 'depense'));
+    };
+    loadCats();
   }, []);
 
   useEffect(() => {
     if (type === 'depense' && categories.length > 0 && !categorie) {
       setCategorie(categories[0].id);
-    } else if (type === 'recette') {
-      setCategorie('');
     }
   }, [type, categories, categorie]);
 
   useEffect(() => {
+    if (isFirstRender.current) {
+      isFirstRender.current = false;
+      return;
+    }
+
     if (transaction) {
       setType(transaction.type);
       setLibelle(transaction.libelle);
@@ -45,7 +52,9 @@ export const TransactionForm = ({
       setCategorie(transaction.categorie);
       setDescription(transaction.description || '');
       setNomEntreprise(transaction.nomEntreprise || '');
-      setCle(transaction.cle || generateRandomKey());
+      if (transaction.cle) {
+        setCle(transaction.cle);
+      }
     } else {
       setType(fixedType || 'recette');
       setLibelle('');
@@ -58,37 +67,69 @@ export const TransactionForm = ({
     }
   }, [transaction, fixedType]);
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!montant) return;
-    if (type === 'depense' && (!libelle || !categorie)) return;
+    try {
+      if (!montant) {
+        alert("Le montant est requis");
+        return;
+      }
+      if (type === 'depense' && !libelle) {
+        alert("Le libellé est requis pour une dépense");
+        return;
+      }
 
-    const prefix = type === 'recette' ? 'ASI-R' : 'ASI-D';
-    const codeComptable = userCode || '000';
-    const reference = `${prefix}-${cle.trim()}-${codeComptable}`;
+      // Chargement de secours des catégories si la liste est vide
+      let availableCategories = categories;
+      if (availableCategories.length === 0) {
+        const cats = await storageService.getCategories();
+        availableCategories = cats.filter(c => c.type === 'depense');
+        setCategories(availableCategories);
+      }
 
-    const transactionData = {
-      id: transaction?.id || Date.now().toString(),
-      type,
-      libelle: (type === 'recette' && !libelle) ? 'Client divers' : libelle,
-      montant: parseFloat(montant),
-      date,
-      categorie: type === 'recette' ? '' : categorie,
-      description: description || undefined,
-      nomEntreprise: nomEntreprise || undefined,
-      cle: cle.trim(),
-      reference,
-      comptableCode: codeComptable,
-    };
+      const prefix = type === 'recette' ? 'ASI-R' : 'ASI-D';
+      const codeComptable = userCode && userCode !== '000' ? userCode : '001';
+      const reference = `${prefix} ${cle.trim().toLowerCase()} ${codeComptable}`;
 
-    if (transaction) {
-      storageService.updateTransaction(transaction.id, transactionData);
-    } else {
-      storageService.addTransaction(transactionData);
+      const transactionId = transaction ? (transaction.id || transaction._id) : Date.now().toString();
+      
+      // Sélectionner une catégorie par défaut si aucune n'est choisie (pour Recette et Dépense)
+      let finalCategorie = categorie;
+      if (!finalCategorie) {
+        finalCategorie = availableCategories.length > 0 ? availableCategories[0].id : 'Autre';
+      }
+
+      const transactionData = {
+        id: transactionId,
+        type,
+        libelle: (type === 'recette' && !libelle) ? 'recette' : libelle,
+        montant: parseFloat(montant),
+        date,
+        categorie: finalCategorie,
+        description: description || undefined,
+        nomEntreprise: nomEntreprise || undefined,
+        cle: cle.trim().toLowerCase(),
+        reference,
+        comptableCode: codeComptable,
+        user: userName || transaction?.user || 'Inconnu',
+      };
+
+      if (transaction) {
+        await storageService.updateTransaction(transactionId, transactionData);
+      } else {
+        await storageService.addTransaction(transactionData);
+      }
+
+      onSave();
+    } catch (error) {
+      console.error("Erreur lors de l'enregistrement:", error);
+      alert("Une erreur est survenue lors de l'enregistrement. Veuillez vérifier la console pour plus de détails.");
     }
-
-    onSave();
   };
+
+  const prefix = type === 'recette' ? 'ASI-R' : 'ASI-D';
+  const codeComptable = userCode || '000';
+  const previewReference = `${prefix} ${cle} ${codeComptable}`;
 
   return (
     <form onSubmit={handleSubmit} className="flex flex-col gap-5">
@@ -121,6 +162,11 @@ export const TransactionForm = ({
           </div>
         </div>
       )}
+
+      <div className="flex flex-col gap-2">
+        <label className="font-medium text-gray-900 text-sm">Référence</label>
+        <input type="text" value={previewReference} disabled className="px-3 py-3 border border-gray-200 rounded-lg text-base bg-gray-50 text-gray-500 font-mono" />
+      </div>
 
       <div className="flex flex-col gap-2">
         <label className="font-medium text-gray-900 text-sm">
@@ -165,35 +211,7 @@ export const TransactionForm = ({
 
       {type === 'depense' && (
         <div className="flex flex-col gap-2">
-          <label className="font-medium text-gray-900 text-sm">Catégorie</label>
-          <select
-            value={categorie}
-            onChange={(e) => setCategorie(e.target.value)}
-            required
-            className="px-3 py-3 border border-gray-200 rounded-lg text-base transition-colors focus:outline-none focus:border-blue-500"
-          >
-            <option value="">Sélectionner une catégorie</option>
-            {categories.length > 0 ? (
-              categories.map((cat) => (
-                <option key={cat.id} value={cat.id}>
-                  {cat.nom}
-                </option>
-              ))
-            ) : (
-              <option value="" disabled>Aucune catégorie disponible</option>
-            )}
-          </select>
-          {categories.length === 0 && (
-            <p className="text-red-500 text-sm mt-2">
-              Aucune catégorie trouvée. Veuillez vérifier le stockage.
-            </p>
-          )}
-        </div>
-      )}
-
-      {type === 'depense' && (
-        <div className="flex flex-col gap-2">
-          <label className="font-medium text-gray-900 text-sm">Description (optionnel)</label>
+          <label className="font-medium text-gray-900 text-sm">Description </label>
           <textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={2} placeholder="Notes supplémentaires" className="px-3 py-3 border border-gray-200 rounded-lg text-base transition-colors focus:outline-none focus:border-blue-500" />
         </div>
       )}

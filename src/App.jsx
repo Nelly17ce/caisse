@@ -17,6 +17,12 @@ import {
 } from 'react-icons/fi';
 
 function App() {
+  // Rediriger les admins vers leur dashboard
+  if (sessionStorage.getItem('adminAuthenticated') === 'true') {
+    window.location.href = '/admin';
+    return null;
+  }
+
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [currentUserName, setCurrentUserName] = useState('');
   const [currentUserCode, setCurrentUserCode] = useState('');
@@ -62,9 +68,9 @@ function App() {
     }
   };
 
-  const loadTransactions = () => {
-    const allTransactions = comptabiliteService.getAllTransactions();
-    setTransactions(allTransactions);
+  const loadTransactions = async () => {
+    const allTransactions = await storageService.getTransactions();
+    setTransactions(Array.isArray(allTransactions) ? allTransactions : []);
   };
 
   const handleSaveTransaction = () => {
@@ -83,8 +89,8 @@ function App() {
     setCurrentView('pieces');
   };
 
-  const handleDeleteTransaction = (id) => {
-    storageService.deleteTransaction(id);
+  const handleDeleteTransaction = async (id) => {
+    await storageService.deleteTransaction(id);
     loadTransactions();
   };
 
@@ -156,7 +162,10 @@ function App() {
                 ? 'bg-blue-500 text-white font-semibold shadow' 
                 : 'bg-transparent text-gray-700 hover:bg-gray-100'
             }`}
-            onClick={() => setCurrentView('pieces')}
+            onClick={() => {
+              setSelectedTransactionForPieces(null);
+              setCurrentView('pieces');
+            }}
           >
             <FiFileText className="text-xl flex-shrink-0 w-6" />
             <span>Pièces justificatives</span>
@@ -210,12 +219,13 @@ function App() {
                   setCurrentView('journal');
                 }}
                 userCode={currentUserCode}
+                userName={currentUserName}
               />
             </div>
           )}
 
           {currentView === 'pieces' && (
-            <PiecesJustificatives initialTransactionId={selectedTransactionForPieces?.id} />
+            <PiecesJustificatives initialTransactionId={selectedTransactionForPieces?.id || selectedTransactionForPieces?._id} />
           )}
         </main>
 

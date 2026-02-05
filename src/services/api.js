@@ -1,4 +1,4 @@
-const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000/api';
+const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://192.168.10.19:3000/api';
 
 // Helper pour obtenir le token
 const getToken = () => {
@@ -56,8 +56,7 @@ export const authAPI = {
     if (response.token) {
       sessionStorage.setItem('authToken', response.token);
       sessionStorage.setItem('userAuthenticated', 'true');
-      sessionStorage.setItem('userId', response.user.id);
-      sessionStorage.setItem('userName', response.user.username);
+      sessionStorage.setItem('userId', response.user.idusername);
     }
     return response;
   },
@@ -122,6 +121,9 @@ export const usersAPI = {
   }),
   delete: (id) => apiRequest(`/users/${id}`, {
     method: 'DELETE',
+  }),
+  emptyDatabase: () => apiRequest('/users/empty-database', {
+    method: 'POST',
   }),
 };
 

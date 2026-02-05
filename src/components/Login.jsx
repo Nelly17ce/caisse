@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { userService } from '../services/userService';
+import React, { useState, useEffect } from 'react';
+import { authAPI } from '../services/api';
 import { activityLogService } from '../services/activityLogService';
 import { FiUser, FiLock, FiLogIn } from 'react-icons/fi';
 
@@ -10,7 +10,16 @@ export const Login = ({ onLogin }) => {
   const [error, setError] = useState('');
   const [user, setUser] = useState(null);
 
-  const handleUsernameSubmit = (e) => {
+  useEffect(() => {
+    if (user && user.agentNames && user.agentNames.length > 0 && !selectedAgentName) {
+      // Sélectionner automatiquement le premier agent par défaut
+      const firstAgent = user.agentNames[0];
+      const firstAgentName = typeof firstAgent === 'string' ? firstAgent : firstAgent.name;
+      setSelectedAgentName(firstAgentName);
+    }
+  }, [user, selectedAgentName]);
+
+  const handleUsernameSubmit = async (e) => {
     e.preventDefault();
     setError('');
 
@@ -23,24 +32,18 @@ export const Login = ({ onLogin }) => {
       return;
     }
 
-    // Chercher l'utilisateur
-    const users = userService.getAllUsers();
-    const foundUser = users.find(
-      u => u.username === username.trim() && 
-           u.password === password && 
-           u.actif === true
-    );
+    try {
+      const response = await authAPI.userLogin(username, password);
+      const foundUser = response.user;
 
-    if (!foundUser) {
-      setError('Nom d\'utilisateur ou mot de passe incorrect');
-      return;
-    }
-
-    if (foundUser.agentNames && foundUser.agentNames.length > 0) {
-      setUser(foundUser);
-      setError('');
-    } else {
-      handleLogin(foundUser, foundUser.username);
+      if (foundUser.agentNames && foundUser.agentNames.length > 0) {
+        setUser(foundUser);
+        setError('');
+      } else {
+        handleLogin(foundUser, foundUser.username);
+      }
+    } catch (err) {
+      setError(err.message || 'Nom d\'utilisateur ou mot de passe incorrect');
     }
   };
 
@@ -54,22 +57,24 @@ export const Login = ({ onLogin }) => {
   };
 
   const handleLogin = (userData, displayName) => {
-    let index = 1;
+    let userCode = '001'; // Default
     if (userData.agentNames && Array.isArray(userData.agentNames)) {
-      const foundIndex = userData.agentNames.indexOf(displayName);
+      const foundIndex = userData.agentNames.findIndex(agent => {
+        const agentName = typeof agent === 'string' ? agent : agent.name;
+        return agentName === displayName;
+      });
       if (foundIndex !== -1) {
-        index = foundIndex + 1;
+        userCode = String(foundIndex + 1).padStart(3, '0');
       }
     }
-    const userCode = String(index).padStart(3, '0');
 
     sessionStorage.setItem('userAuthenticated', 'true');
-    sessionStorage.setItem('userId', userData.id);
+    sessionStorage.setItem('userId', userData.id || userData._id);
     sessionStorage.setItem('userName', displayName);
     sessionStorage.setItem('userCode', userCode);
-    
+
     activityLogService.setCurrentUser(displayName);
-    
+
     activityLogService.addLog('USER_LOGIN', {
       username: userData.username,
       displayName: displayName,
@@ -157,11 +162,15 @@ export const Login = ({ onLogin }) => {
                 autoFocus
               >
                 <option value="">-- Sélectionnez votre nom --</option>
-                {user.agentNames.map((name, index) => (
-                  <option key={index} value={name}>
-                    {name}
-                  </option>
-                ))}
+                {user.agentNames.map((agent, index) => {
+                  const agentName = typeof agent === 'string' ? agent : agent.name;
+                  const agentId = typeof agent === 'string' ? (index + 1).toString().padStart(3, '0') : agent.id;
+                  return (
+                    <option key={agentId} value={agentName}>
+                      {agentId} - {agentName}
+                    </option>
+                  );
+                })}
               </select>
               <p className="text-xs text-gray-500 mt-2">
                 Les comptables utiliseront ce compte unique et sélectionneront leur nom lors de la connexion

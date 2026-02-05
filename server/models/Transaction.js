@@ -34,6 +34,22 @@ const transactionSchema = new mongoose.Schema({
     type: String,
     default: 'Compta',
   },
+  reference: {
+    type: String,
+    trim: true,
+  },
+  comptableCode: {
+    type: String,
+    trim: true,
+  },
+  cle: {
+    type: String,
+    trim: true,
+  },
+  user: {
+    type: String,
+    trim: true,
+  },
 }, {
   timestamps: true,
 });

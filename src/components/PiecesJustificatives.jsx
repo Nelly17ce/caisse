@@ -11,7 +11,7 @@ import {
 } from 'date-fns';
 import { fr } from 'date-fns/locale';
 
-export const PiecesJustificatives = () => {
+export const PiecesJustificatives = ({ initialTransactionId }) => {
   const [allExpenses, setAllExpenses] = useState([]);
   const [filteredExpenses, setFilteredExpenses] = useState([]);
   const [selectedTransaction, setSelectedTransaction] = useState(null);
@@ -21,17 +21,36 @@ export const PiecesJustificatives = () => {
   const [periodFilter, setPeriodFilter] = useState('mois');
   const [isSansPiece, setIsSansPiece] = useState(false);
   const [viewDate, setViewDate] = useState(new Date());
+  const [categories, setCategories] = useState([]);
+
+  const getTransactionId = (t) => t ? (t.id || t._id) : null;
 
   useEffect(() => {
     loadAllExpenses();
+    loadCategories();
   }, []);
+
+  useEffect(() => {
+    if (initialTransactionId) {
+      setPeriodFilter('tous');
+    }
+  }, [initialTransactionId]);
+
+  useEffect(() => {
+    if (initialTransactionId && allExpenses.length > 0) {
+      const t = allExpenses.find(tx => getTransactionId(tx) === initialTransactionId);
+      if (t) {
+        setSelectedTransaction(t);
+      }
+    }
+  }, [initialTransactionId, allExpenses]);
 
   useEffect(() => {
     filterExpenses();
   }, [allExpenses, periodFilter, viewDate]);
 
   useEffect(() => {
-    if (selectedTransaction && !filteredExpenses.find((t) => t.id === selectedTransaction.id)) {
+    if (selectedTransaction && !filteredExpenses.find((t) => getTransactionId(t) === getTransactionId(selectedTransaction))) {
       setSelectedTransaction(null);
     }
   }, [filteredExpenses, selectedTransaction]);
@@ -39,15 +58,19 @@ export const PiecesJustificatives = () => {
   useEffect(() => {
     if (selectedTransaction) {
       loadPiecesForTransaction();
-      setIsSansPiece(B.isSansPiece(selectedTransaction.id));
+      setIsSansPiece(B.isSansPiece(getTransactionId(selectedTransaction)));
     } else {
       setPieces([]);
       setIsSansPiece(false);
     }
   }, [selectedTransaction]);
 
-  const loadAllExpenses = () => {
-    const expenses = q.getTransactions();
+  const loadCategories = async () => {
+    setCategories(await q.getCategories());
+  };
+
+  const loadAllExpenses = async () => {
+    const expenses = await q.getTransactions();
     setAllExpenses(expenses.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()));
   };
 
@@ -86,7 +109,7 @@ export const PiecesJustificatives = () => {
 
   const loadPiecesForTransaction = () => {
     if (!selectedTransaction) return;
-    const transactionPieces = B.getPiecesByTransaction(selectedTransaction.id);
+    const transactionPieces = B.getPiecesByTransaction(getTransactionId(selectedTransaction));
     setPieces(transactionPieces);
   };
 
@@ -95,15 +118,16 @@ export const PiecesJustificatives = () => {
     if (files.length === 0 || !selectedTransaction) return;
     
     setIsUploading(true);
+    const txId = getTransactionId(selectedTransaction);
     try {
       for (const file of files) {
         if (file.size > 5 * 1024 * 1024) {
           alert(`Le fichier ${file.name} est trop volumineux (max 5MB)`);
           continue;
         }
-        const piece = B.createPiece(file, selectedTransaction.id);
+        const piece = B.createPiece(file, txId);
         piece.data = await B.fileToBase64(file);
-        B.addPiece(selectedTransaction.id, piece);
+        B.addPiece(txId, piece);
       }
       loadPiecesForTransaction();
     } catch (error) {
@@ -117,7 +141,7 @@ export const PiecesJustificatives = () => {
 
   const handleDeletePiece = (pieceId) => {
     if (window.confirm('Êtes-vous sûr de vouloir supprimer cette pièce justificative ?')) {
-      B.deletePiece(selectedTransaction.id, pieceId);
+      B.deletePiece(getTransactionId(selectedTransaction), pieceId);
       loadPiecesForTransaction();
     }
   };
@@ -135,18 +159,19 @@ export const PiecesJustificatives = () => {
   const formatTimestamp = (timestamp) => new Date(timestamp).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
   const formatSize = (bytes) => (bytes < 1024) ? `${bytes} B` : (bytes < 1024 * 1024) ? `${(bytes / 1024).toFixed(2)} KB` : `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
   const isImage = (type) => type?.startsWith('image/');
-  const getCategoryForTransaction = (transaction) => q.getCategories().find((c) => c.id === transaction.categorie);
+  const getCategoryForTransaction = (transaction) => categories.find((c) => c.id === transaction.categorie);
 
   const handleToggleSansPiece = () => {
     if (!selectedTransaction) return;
+    const txId = getTransactionId(selectedTransaction);
     if (isSansPiece) {
-      B.unmarkAsSansPiece(selectedTransaction.id);
+      B.unmarkAsSansPiece(txId);
       setIsSansPiece(false);
     } else {
       if (pieces.length > 0 && !window.confirm('Marquer cette transaction comme "sans pièce justificative" supprimera toutes les pièces existantes. Continuer ?')) {
         return;
       }
-      B.markAsSansPiece(selectedTransaction.id);
+      B.markAsSansPiece(txId);
       setIsSansPiece(true);
       setPieces([]);
     }
@@ -160,8 +185,8 @@ export const PiecesJustificatives = () => {
   };
 
   const periodStats = {
-    totalMontant: filteredExpenses.reduce((sum, t) => sum + t.montant, 0),
-    totalPieces: filteredExpenses.reduce((sum, t) => sum + B.getPiecesByTransaction(t.id).length, 0),
+    totalMontant: filteredExpenses.filter(t => t.type === 'recette').reduce((sum, t) => sum + t.montant, 0),
+    totalPieces: filteredExpenses.reduce((sum, t) => sum + B.getPiecesByTransaction(getTransactionId(t)).length, 0),
     count: filteredExpenses.length,
   };
 
@@ -172,7 +197,7 @@ export const PiecesJustificatives = () => {
         <div className="mb-6">
           <div className="flex items-start justify-between mb-2"><h3 className="text-lg font-bold text-gray-900">{selectedTransaction.libelle}</h3><button onClick={handleToggleSansPiece} className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium ${isSansPiece ? 'bg-orange-100 text-orange-700' : 'bg-gray-100 text-gray-700'}`}>{isSansPiece ? <><FiCheck /> Marquée sans pièce</> : <><FiX /> Marquer sans pièce</>}</button></div>
           <div className="flex gap-4 text-sm text-gray-600 flex-wrap">
-            <span><strong>ID:</strong> <span className="font-mono">{selectedTransaction.reference}</span></span>
+            <span><strong>ID:</strong> <span className="font-mono">{selectedTransaction.reference || selectedTransaction.id || selectedTransaction._id}</span></span>
             <span><strong>Date:</strong> {new Date(selectedTransaction.date).toLocaleDateString('fr-FR')}</span>
             <span><strong>Montant:</strong> <span className={`font-semibold ${selectedTransaction.type === 'recette' ? 'text-green-500' : 'text-red-500'}`}>{K(selectedTransaction.montant)}</span></span>
           </div>
@@ -217,9 +242,10 @@ export const PiecesJustificatives = () => {
           ) : (
             filteredExpenses.map((t) => {
               const category = getCategoryForTransaction(t);
-              const piecesCount = B.getPiecesByTransaction(t.id).length;
+              const txId = getTransactionId(t);
+              const piecesCount = B.getPiecesByTransaction(txId).length;
               return (
-                <div key={t.id} className={`w-full text-left p-3 rounded-lg border transition-colors ${selectedTransaction?.id === t.id ? 'bg-blue-50 border-blue-500' : 'bg-gray-50 hover:bg-gray-100'}`}>
+                <div key={txId} className={`w-full text-left p-3 rounded-lg border transition-colors ${getTransactionId(selectedTransaction) === txId ? 'bg-blue-50 border-blue-500' : 'bg-gray-50 hover:bg-gray-100'}`}>
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex-1 min-w-0 cursor-pointer" onClick={() => setSelectedTransaction(t)}>
                       <div className="flex items-center gap-2 mb-1">
@@ -234,7 +260,7 @@ export const PiecesJustificatives = () => {
                     </div>
                     <div className="flex flex-col items-end gap-2">
                       <div className="flex-shrink-0">
-                        {B.isSansPiece(t.id) ? (
+                        {B.isSansPiece(txId) ? (
                           <span className="bg-red-100 text-red-600 text-xs px-2 py-1 rounded-full flex items-center gap-1"><FiX />Sans pièce</span>
                         ) : piecesCount > 0 && (
                           <span className="bg-blue-100 text-blue-600 text-xs px-2 py-1 rounded-full">{piecesCount}</span>

@@ -18,7 +18,16 @@ const userSchema = new mongoose.Schema({
     default: 'user',
   },
   agentNames: {
-    type: [String],
+    type: [{
+      id: {
+        type: String,
+        required: true,
+      },
+      name: {
+        type: String,
+        required: true,
+      }
+    }],
     default: [],
   },
   actif: {

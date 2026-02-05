@@ -1,5 +1,8 @@
 import User from '../models/User.js';
 import ActivityLog from '../models/ActivityLog.js';
+import Category from '../models/Category.js';
+import PieceJustificative from '../models/PieceJustificative.js';
+import Transaction from '../models/Transaction.js';
 
 export const getUsers = async (req, res) => {
   try {
@@ -77,6 +80,30 @@ export const deleteUser = async (req, res) => {
     });
 
     res.json({ message: 'Utilisateur supprimé' });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+};
+
+export const emptyDatabase = async (req, res) => {
+  try {
+    // Supprimer toutes les données dans l'ordre pour éviter les conflits de clés étrangères
+    await PieceJustificative.deleteMany({});
+    await Transaction.deleteMany({});
+    await Category.deleteMany({});
+    await ActivityLog.deleteMany({});
+    await User.deleteMany({});
+
+    res.json({
+      message: 'Base de données vidée avec succès',
+      details: {
+        piecesJustificatives: 'Supprimées',
+        transactions: 'Supprimées',
+        categories: 'Supprimées',
+        activityLogs: 'Supprimés',
+        users: 'Supprimés'
+      }
+    });
   } catch (error) {
     res.status(500).json({ error: error.message });
   }

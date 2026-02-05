@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { userService } from '../services/userService';
+import { usersAPI } from '../services/api';
 import { activityLogService } from '../services/activityLogService';
 import { FiPlus, FiEdit2, FiTrash2, FiX, FiUser, FiLock, FiShield, FiUserCheck, FiTrash } from 'react-icons/fi';
 
@@ -8,7 +8,6 @@ export const UserManager = () => {
   const [showForm, setShowForm] = useState(false);
   const [editingUser, setEditingUser] = useState(null);
   const [formData, setFormData] = useState({
-    id: '',
     username: '',
     password: '',
     role: 'user',
@@ -16,15 +15,23 @@ export const UserManager = () => {
   });
   const [agentName, setAgentName] = useState('');
   const [agentNames, setAgentNames] = useState([]);
+  const [nextAgentId, setNextAgentId] = useState(1);
   const [error, setError] = useState('');
 
   useEffect(() => {
     loadUsers();
   }, []);
 
-  const loadUsers = () => {
-    const allUsers = userService.getAllUsers();
-    setUsers(allUsers);
+  const loadUsers = async () => {
+    try {
+      const allUsers = await usersAPI.getAll();
+      // Filtrage défensif pour s'assurer que chaque utilisateur a un ID
+      const validUsers = Array.isArray(allUsers) ? allUsers.filter(u => u && (u._id || u.id)) : [];
+      setUsers(validUsers);
+    } catch (err) {
+      console.error("Failed to load users:", err);
+      setError("Impossible de charger les utilisateurs.");
+    }
   };
 
   const resetForm = () => {
@@ -37,31 +44,33 @@ export const UserManager = () => {
     });
     setAgentName('');
     setAgentNames([]);
+    setNextAgentId(1);
     setEditingUser(null);
     setShowForm(false);
     setError('');
   };
 
   const handleAddAgentName = () => {
-    if (agentName.trim() && !agentNames.includes(agentName.trim())) {
-      setAgentNames([...agentNames, agentName.trim()]);
+    if (agentName.trim() && !agentNames.some(agent => agent.name === agentName.trim())) {
+      const newAgent = {
+        id: nextAgentId.toString().padStart(3, '0'),
+        name: agentName.trim()
+      };
+      setAgentNames([...agentNames, newAgent]);
+      setNextAgentId(nextAgentId + 1);
       setAgentName('');
     }
   };
 
-  const handleRemoveAgentName = (nameToRemove) => {
-    setAgentNames(agentNames.filter(name => name !== nameToRemove));
+  const handleRemoveAgentName = (agentToRemove) => {
+    setAgentNames(agentNames.filter(agent => agent.id !== agentToRemove.id));
   };
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
 
     // Validation
-    if (!formData.id.trim()) {
-      setError("L'ID utilisateur est requis");
-      return;
-    }
     if (!formData.username.trim()) {
       setError('Le nom d\'utilisateur est requis');
       return;
@@ -91,7 +100,7 @@ export const UserManager = () => {
         if (formData.password) {
           updateData.password = formData.password;
         }
-        userService.updateUser(editingUser.id, updateData);
+        await usersAPI.update(editingUser.id || editingUser._id, updateData);
         activityLogService.addLog('USER_UPDATED', {
           role: formData.role,
           username: formData.username,
@@ -102,7 +111,7 @@ export const UserManager = () => {
           ...formData,
           agentNames: agentNames,
         };
-        userService.createUser(userData);
+        await usersAPI.create(userData);
         activityLogService.addLog('USER_CREATED', {
           role: formData.role,
           username: formData.username,
@@ -118,26 +127,38 @@ export const UserManager = () => {
   const handleEdit = (user) => {
     setEditingUser(user);
     setFormData({
-      id: user.id || '',
       username: user.username || user.nom || '',
       password: '',
       role: user.role,
       actif: user.actif,
     });
-    setAgentNames(user.agentNames || []);
+    // Handle both old string array and new object array formats
+    const agents = user.agentNames || [];
+    const formattedAgents = agents.map((agent, index) => {
+      if (typeof agent === 'string') {
+        return { id: (index + 1).toString().padStart(3, '0'), name: agent };
+      }
+      return agent;
+    });
+    setAgentNames(formattedAgents);
+    setNextAgentId(formattedAgents.length + 1);
     setAgentName('');
     setShowForm(true);
     setError('');
   };
 
-  const handleDelete = (id) => {
-    const user = userService.getUserById(id);
+  const handleDelete = async (id) => {
+    const user = users.find(u => (u.id || u._id) === id);
     if (window.confirm(`Êtes-vous sûr de vouloir supprimer l'utilisateur "${user?.username || user?.nom}" ?`)) {
-      userService.deleteUser(id);
-      activityLogService.addLog('USER_DELETED', {
-        username: user?.username || user?.nom,
-      });
-      loadUsers();
+      try {
+        await usersAPI.delete(id);
+        activityLogService.addLog('USER_DELETED', {
+          username: user?.username || user?.nom,
+        });
+        loadUsers();
+      } catch (err) {
+        setError(err?.message || "Erreur lors de la suppression.");
+      }
     }
   };
 
@@ -192,21 +213,6 @@ export const UserManager = () => {
             )}
 
             <div className="space-y-4">
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">
-                  ID utilisateur
-                </label>
-                <input
-                  type="text"
-                  value={formData.id}
-                  onChange={(e) => setFormData({ ...formData, id: e.target.value })}
-                  required
-                  disabled={!!editingUser}
-                  placeholder="Ex: U001"
-                  className={`w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white ${editingUser ? 'bg-gray-100 cursor-not-allowed' : ''}`}
-                />
-              </div>
-
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-2">
                   Nom d'utilisateur 
@@ -280,15 +286,18 @@ export const UserManager = () => {
                 </div>
                 {agentNames.length > 0 && (
                   <div className="space-y-2">
-                    {agentNames.map((name, index) => (
+                    {agentNames.map((agent, index) => (
                       <div
-                        key={index}
+                        key={agent.id}
                         className="flex items-center justify-between bg-white px-3 py-2 rounded-lg border border-gray-200"
                       >
-                        <span className="text-sm text-gray-700">{name}</span>
+                        <span className="text-sm text-gray-700">
+                          <span className="font-mono text-xs bg-gray-100 px-1 py-0.5 rounded mr-2">{agent.id}</span>
+                          {agent.name}
+                        </span>
                         <button
                           type="button"
-                          onClick={() => handleRemoveAgentName(name)}
+                          onClick={() => handleRemoveAgentName(agent)}
                           className="text-red-500 hover:text-red-700 transition-colors"
                         >
                           <FiTrash className="text-base" />
@@ -335,7 +344,7 @@ export const UserManager = () => {
           ) : (
             users.map((user) => (
               <div
-                key={user.id}
+                key={user.id || user._id}
                 className="p-4 hover:bg-gray-50 transition-colors"
               >
                 <div className="flex items-center justify-between">
@@ -381,7 +390,7 @@ export const UserManager = () => {
                       <FiEdit2 className="text-lg" />
                     </button>
                     <button
-                      onClick={() => handleDelete(user.id)}
+                      onClick={() => handleDelete(user.id || user._id)}
                       className="p-2 text-red-600 hover:bg-red-50 rounded-lg transition-colors"
                       title="Supprimer"
                     >
